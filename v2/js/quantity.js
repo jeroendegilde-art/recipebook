@@ -161,6 +161,9 @@ const LEADING_AMOUNT = new RegExp(
     `^\\s*(${AMOUNT}(?:\\s*(?:-|–|à|to|tot)\\s*${AMOUNT})?(?:\\s*(?:${UNITS})\\b\\.?)?)\\s+(\\S.*)$`, 'i'
 );
 
+/** Lines like "For the sauce:" are headings, not ingredients. */
+export const isHeading = text => /:\s*$/.test(text) && !/\d/.test(text);
+
 /**
  * "400 g spaghetti" -> { amount: "400 g", name: "spaghetti" }.
  * A line that does not start with a number keeps everything in `name`.

@@ -11,6 +11,7 @@ import { translateError } from '../messages.js';
 import { openNookSheet } from './nook.js';
 import { openAddToListSheet } from './shopping.js';
 import { ingredientList } from './ingredients.js';
+import { loadPdfLibrary, recipePdfFile, sharePdf } from '../pdf.js';
 
 const FACTORS = [[0.5, '½×'], [1, '1×'], [2, '2×'], [3, '3×']];
 
@@ -50,12 +51,15 @@ export function mountRecipe(container, id) {
     function openMenu() {
         const recipe = getRecipe(id);
         if (!recipe) return;
+        // Fetch the PDF library now, so 'Save as PDF' answers within the tap.
+        loadPdfLibrary().catch(() => {});
         actionSheet(recipe.title, [
             { label: 'Edit', icon: 'edit', onSelect: () => go(paths.edit(id)) },
             { label: 'Choose collection', icon: 'folder', onSelect: chooseFolder },
             state.settings.apiKey && { label: 'Read again with AI', icon: 'refresh', onSelect: rescan },
             { label: 'Share', icon: 'share', onSelect: share },
-            { label: 'Print or save as PDF', icon: 'print', onSelect: () => window.print() },
+            { label: 'Save as PDF', icon: 'print', onSelect: savePdf },
+            { label: 'Print', icon: 'print', onSelect: () => window.print() },
             { label: 'Delete', icon: 'trash', danger: true, onSelect: remove },
         ]);
     }
@@ -91,6 +95,28 @@ export function mountRecipe(container, id) {
             else { await navigator.clipboard.writeText(text); toast('Recipe copied'); }
         } catch (error) {
             if (error?.name !== 'AbortError') toast('Could not share the recipe', { tone: 'error' });
+        }
+    }
+
+    // A real PDF file, not the print dialog: that does not work in an app on
+    // the home screen of an iPhone.
+    async function savePdf() {
+        const recipe = getRecipe(id);
+        if (!recipe) return;
+        try {
+            const file = await recipePdfFile(recipe, getFactor(recipe));
+            const deliver = async () => {
+                const result = await sharePdf(file, recipe.title);
+                if (result === 'downloaded') toast('PDF saved');
+                // Too slow for the first tap: ask for a second one.
+                if (result === 'needs-tap') toast('The PDF is ready', { action: 'Share', onAction: deliver, duration: 15000 });
+            };
+            await deliver();
+        } catch (error) {
+            console.error(error);
+            toast(/library not loaded/i.test(error?.message || '')
+                ? 'Could not load the PDF maker. Check your connection.'
+                : 'Could not make the PDF', { tone: 'error', duration: 6000 });
         }
     }
 

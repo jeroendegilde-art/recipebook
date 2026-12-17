@@ -2,11 +2,10 @@
 // column. Used on the recipe screen and in cook mode, sharing the same checks.
 
 import { h, icon } from '../dom.js';
-import { scaleIngredient, splitIngredient, ingredientKey } from '../quantity.js';
+import { scaleIngredient, splitIngredient, ingredientKey, isHeading } from '../quantity.js';
 import { getChecked, toggleChecked } from '../viewstate.js';
 
-// Lines like "For the sauce:" are headings, not ingredients.
-export const isHeading = text => /:\s*$/.test(text) && !/\d/.test(text);
+export { isHeading };
 
 /**
  * @param recipe    the recipe
