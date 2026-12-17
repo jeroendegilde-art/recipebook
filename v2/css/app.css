@@ -925,7 +925,8 @@ select.input option { background: var(--raise); color: var(--ink); }
     .recipe { max-width: none; padding: 0; }
     .recipe-title { font-size: 30pt; }
     .recipe-image { max-height: 6cm; aspect-ratio: auto; }
-    .ingredients { grid-template-columns: 0 fit-content(42%) 1fr; }
+    /* The checkbox is gone, so the amounts take the first column. */
+    .ingredients { grid-template-columns: fit-content(42%) 1fr; }
     .ingredient { padding: 3pt 0; min-height: 0; }
     .ingredient.is-checked .ingredient-text { text-decoration: none; color: inherit; }
     .ingredient.is-checked .ingredient-amount { color: inherit; }
