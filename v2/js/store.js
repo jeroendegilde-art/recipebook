@@ -318,10 +318,13 @@ function withoutUndefined(object) {
     return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 }
 
-async function write(path, data, options) {
+// existing: change a document that should be there. When another device deleted
+// it in the meantime, the change is dropped instead of bringing back half a document.
+async function write(path, data, { existing = false, ...options } = {}) {
     if (!state.user) throw new Error('Not signed in');
     try {
-        await backend.set(path, withoutUndefined(data), options);
+        if (existing) await backend.update(path, withoutUndefined(data));
+        else await backend.set(path, withoutUndefined(data), options);
     } catch (error) {
         console.error('Saving failed', error);
         emit('write-error', error);
@@ -358,7 +361,7 @@ export function updateRecipe(id, patch) {
     state.recipes = state.recipes.map(r => (r.id === id ? updated : r));
     writeCache();
     emit('recipes');
-    write(recipePath(id), { ...changes, id }, { merge: true }).catch(() => {});
+    write(recipePath(id), { ...changes, id }, { existing: true }).catch(() => {});
     return updated;
 }
 
@@ -409,7 +412,7 @@ export function renameFolder(id, name) {
     state.folders = state.folders.map(f => (f.id === id ? { ...f, ...changes } : f));
     writeCache();
     emit('folders');
-    write(folderPath(id), { ...changes, id }, { merge: true }).catch(() => {});
+    write(folderPath(id), { ...changes, id }, { existing: true }).catch(() => {});
 }
 
 /** Deletes the collection. The recipes in it remain, without a collection. */
@@ -431,7 +434,7 @@ export function moveFolder(id, direction) {
     writeCache();
     emit('folders');
     state.folders.forEach(folder => {
-        write(folderPath(folder.id), { id: folder.id, order: folder.order }, { merge: true }).catch(() => {});
+        write(folderPath(folder.id), { id: folder.id, order: folder.order }, { existing: true }).catch(() => {});
     });
 }
 

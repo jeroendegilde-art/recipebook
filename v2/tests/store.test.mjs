@@ -5,12 +5,14 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 const watchers = {};
+const writes = [];
 let signInAs;
 globalThis.fakeBackend = {
     onAuth(cb) { signInAs = cb; },
     watchCollection(path, cb) { watchers[path.at(-1)] = cb; return () => {}; },
     watchDoc(path, cb) { watchers[path.at(-1)] = cb; return () => {}; },
-    set: () => Promise.resolve(),
+    set: (path, data) => { writes.push(['set', path.at(-1), data]); return Promise.resolve(); },
+    update: (path, data) => { writes.push(['update', path.at(-1), data]); return Promise.resolve(); },
     remove: () => Promise.resolve(),
     removeField: () => null,
 };
@@ -131,4 +133,20 @@ test('another account does not inherit recipes', () => {
     signInAs({ uid: 'u2' });
     watchers.recipes([{ id: 'z', title: 'Mine' }], CACHE);
     assert.deepEqual(ids(state.recipes), ['z']);
+});
+
+test('changing a recipe or collection never creates the document', () => {
+    start();
+    store.addFolder('Lunch');
+    writes.length = 0;
+    store.updateRecipe('a', { favorite: true, notes: undefined });
+    store.renameFolder('f', 'Supper');
+    store.moveFolder('f', 1);
+    assert.deepEqual(writes.map(([kind]) => kind), ['update', 'update', 'update', 'update']);
+    assert.equal('notes' in writes[0][2], false);
+
+    writes.length = 0;
+    const undo = store.deleteRecipe('a');
+    undo();
+    assert.deepEqual(writes.map(([kind, id]) => [kind, id]), [['set', 'a']]);
 });
