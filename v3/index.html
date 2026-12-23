@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Recipe Book</title>
+    <meta name="description" content="Your own recipe collection">
+    <meta name="theme-color" content="#ffffff">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+    <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Recipes">
+    <link rel="preload" href="fonts/sansita-800.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+    <!-- Before the first paint, so a dark phone does not flash white. -->
+    <script>
+        try {
+            var t = JSON.parse(localStorage.getItem('rb3:theme') || '"auto"');
+            document.documentElement.dataset.theme = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        } catch (e) { document.documentElement.dataset.theme = 'light'; }
+    </script>
+    <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+    <div id="app"><div class="boot"><p>Loading…</p></div></div>
+    <div id="timers" class="timers" role="region" aria-label="Kitchen timers" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <noscript>This app needs JavaScript.</noscript>
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>

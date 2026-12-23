@@ -1653,7 +1653,13 @@ function loadRecipes() {
 }
 
 function saveRecipes() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(recipes));
+    // Your own photos (version 3) can fill the storage. The copy here is only a
+    // convenience: a full storage must not stop the sync with the cloud.
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(recipes));
+    } catch (error) {
+        console.warn('No room for a local copy of the recipes', error);
+    }
 }
 
 function generateId() {
