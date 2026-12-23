@@ -31,11 +31,20 @@ const NUMBER = new RegExp(
     'g'
 );
 
-function tokenValue(m) {
+/**
+ * A written number. "1.000 g" and "1,000 ml" are a thousand: nobody weighs a
+ * gram to three decimals. "1.500 kg" stays one and a half.
+ */
+export function readNumber(text, unit = '') {
+    if (/^[1-9]\d{0,2}[.,]\d{3}$/.test(text) && /^\s*(?:g|gr|gram|grams|mg|ml|milliliter|millilitre)\b/i.test(unit)) return Number(text.replace(/[.,]/, ''));
+    return Number(text.replace(',', '.'));
+}
+
+function tokenValue(m, after) {
     if (m[1] !== undefined) return Number(m[1]) + UNICODE_FRACTIONS[m[2]];
     if (m[3] !== undefined) return Number(m[5]) ? Number(m[3]) + Number(m[4]) / Number(m[5]) : null;
     if (m[6] !== undefined) return Number(m[7]) ? Number(m[6]) / Number(m[7]) : null;
-    if (m[8] !== undefined) return Number(m[8].replace(',', '.'));
+    if (m[8] !== undefined) return readNumber(m[8], after);
     if (m[9] !== undefined) return Number(m[9]);
     if (m[10] !== undefined) return UNICODE_FRACTIONS[m[10]];
     return null;
@@ -103,7 +112,7 @@ export function scaleIngredient(text, factor) {
     return line.replace(NUMBER, (raw, ...groups) => {
         const offset = groups[groups.length - 2];
         const match = [raw, ...groups.slice(0, 10)];
-        const value = tokenValue(match);
+        const value = tokenValue(match, line.slice(offset + raw.length));
         if (value === null) return raw;
         if (isNotAnAmount(line, offset, offset + raw.length, raw)) return raw;
 

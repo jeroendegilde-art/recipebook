@@ -14,6 +14,7 @@ let ticking = null;
 let audio = null;
 let ringing = null;
 let ringingId = null;
+let ringDialog = null;
 const listeners = new Set();
 
 function load() {
@@ -38,7 +39,8 @@ export function onTimers(fn) { listeners.add(fn); return () => listeners.delete(
 function unlockSound() {
     try {
         audio ||= new (window.AudioContext || window.webkitAudioContext)();
-        if (audio.state === 'suspended') audio.resume();
+        // iOS also has 'interrupted', after a call or a locked screen.
+        if (audio.state !== 'running') audio.resume().catch(() => {});
     } catch { audio = null; }
 }
 
@@ -114,10 +116,11 @@ function openTimer(id) {
 
 function ring(timer) {
     ringingId = timer.id;
+    if (audio && audio.state !== 'running') audio.resume().catch(() => {});
     chime();
     ringing = setInterval(chime, 2200);
     const finish = after => () => { after?.(); dialog.close(); };
-    const dialog = openDialog([
+    const dialog = ringDialog = openDialog([
         h('div', { class: 'ring-bell', 'aria-hidden': 'true' }, icon('timer')),
         h('h2', { class: 'dialog-title' }, 'Time is up'),
         h('p', { class: 'dialog-body' }, timer.label),
@@ -170,6 +173,18 @@ function run() {
 
 export function mountTimers(container) {
     host = container;
+    // After a reload the browser wants a new tap before it allows sound. Any tap will do.
+    document.addEventListener('pointerdown', () => { if (timers.length > 0 && audio?.state !== 'running') unlockSound(); }, true);
+    document.addEventListener('keydown', () => { if (timers.length > 0 && audio?.state !== 'running') unlockSound(); }, true);
+    // The app open in two tabs: both show the same timers.
+    window.addEventListener('storage', e => {
+        if (e.key !== KEY) return;
+        timers = load();
+        if (ringingId && !timers.some(timer => timer.id === ringingId && secondsLeft(timer) <= 0)) ringDialog?.close();
+        listeners.forEach(fn => fn());
+        tick();
+        run();
+    });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
     tick();
     run();

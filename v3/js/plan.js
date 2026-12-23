@@ -28,7 +28,9 @@ function noise(text) {
 
 // Baking and sweets are not dinner.
 const SWEET = /\b(\w*cakes?|\w*taart\w*|\w*cookies?|\w*koek\w*|brownies?|muffins?|banana bread|bananenbrood|scones?|ice cream|ijs|mousse|pudding|dessert|toetje|granola|smoothie\w*|cupcakes?|\w*pancakes?|pannenkoeken|pies?|jam|tiramisu|cheesecake|crumble|waffles?|wafels|chocolate mousse|limonade|cocktail)\b/i;
-export const isDinner = recipe => !SWEET.test(recipe.title) && recipe.instructions.length > 0;
+// "Hartige taart", "fish pie", "crab cakes", "koekenpanpizza": those are.
+const SAVORY = /\b(hartige?|savou?ry|\w*vis|vis\w+|fish\w*|salmon|zalm\w*|tuna|tonijn\w*|crab|krab\w*|shrimp|garnalen\w*|meat|\w*vlees\w*|beef|steak|cottage pie|shepherd'?s|chicken|kip|kip\w+|pizza\w*|potato|aardappel\w*|spinach|spinazie\w*|leek|prei\w*|onion|uien\w*|mushroom|champignon\w*|tomato|tomaten\w*|broccoli\w*|courgette\w*|quiche|koekenpan\w*|rice cakes?|maiskoek\w*|corn cakes?|cheese pie|kaastaart|spekpannenkoek\w*)\b/i;
+export const isDinner = recipe => (!SWEET.test(recipe.title) || SAVORY.test(recipe.title)) && recipe.instructions.length > 0;
 
 /**
  * How good an idea is this for tonight? Not eaten lately counts, a favorite

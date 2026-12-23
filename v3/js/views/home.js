@@ -5,11 +5,11 @@
 import { h, icon, replaceChildren, plural } from '../dom.js';
 import { state, on, today } from '../store.js';
 import { go, paths } from '../router.js';
-import { normalize } from '../quantity.js';
+import { normalize, parseServings, withServings } from '../quantity.js';
 import { matchesQuery, queryRank } from '../pantry.js';
 import { clockMinutes, formatDuration } from '../steps.js';
 import { lastCooked, ago, suggest } from '../plan.js';
-import { listState, saveListState } from '../viewstate.js';
+import { listState, saveListState, setFactor } from '../viewstate.js';
 import { cover, paint } from './cover.js';
 
 const SYNC_TEXT = {
@@ -83,6 +83,7 @@ export function mountHome(container) {
         const now = today();
         const planned = state.meals.filter(meal => meal.date === now)
             .map(meal => state.recipes.find(r => r.id === meal.recipeId)).filter(Boolean);
+        const factorFor = recipe => state.meals.find(meal => meal.date === now && meal.recipeId === recipe.id)?.factor;
         const open = planned.find(recipe => lastCooked(recipe) !== now);
         const idea = planned.length === 0 && state.recipes.length >= 3
             ? suggest(state.recipes, { today: now, seed: listState.shuffle || 0 }) : null;
@@ -95,8 +96,11 @@ export function mountHome(container) {
         const made = isPlanned && !open;
         const minutes = clockMinutes(recipe);
         const last = lastCooked(recipe);
+        const base = parseServings(recipe.servings);
+        const factor = isPlanned ? factorFor(recipe) || 1 : 1;
+        const servings = base ? withServings(recipe.servings, Math.max(1, Math.round(base * factor))) : recipe.servings;
         const facts = [
-            recipe.servings,
+            servings,
             minutes > 0 && `${formatDuration(minutes * 60)} on the clock`,
             last && !made && `last made ${ago(last, now)}`,
         ].filter(Boolean);
@@ -112,7 +116,11 @@ export function mountHome(container) {
                 h('div', { class: 'hero-actions' },
                     !made && recipe.instructions.length > 0 && h('button', {
                         class: 'btn btn-ink btn-big', type: 'button',
-                        onclick: () => { go(paths.recipe(recipe.id)); go(paths.cook(recipe.id)); },
+                        onclick: () => {
+                            if (isPlanned) setFactor(recipe, factorFor(recipe) || 1); // for as many people as planned
+                            go(paths.recipe(recipe.id));
+                            go(paths.cook(recipe.id));
+                        },
                     }, icon('pot'), 'Cook this'),
                     !isPlanned && h('button', {
                         class: 'btn btn-ghost btn-big', type: 'button',
@@ -249,22 +257,15 @@ export function mountHome(container) {
         e.preventDefault();
         searchInput.focus();
     }
-    // Left open overnight: "tonight" is another day by then.
-    let shownDay = today();
-    function onVisible() {
-        if (document.visibilityState === 'visible' && today() !== shownDay) { shownDay = today(); renderTonight(); }
-    }
     document.addEventListener('keydown', onKey);
-    document.addEventListener('visibilitychange', onVisible);
 
-    const stop = [on('recipes', render), on('folders', render), on('sync', renderSync), on('meals', renderTonight)];
+    const stop = [on('recipes', render), on('folders', render), on('sync', renderSync), on('meals', renderTonight), on('day', () => { renderTonight(); renderList(); })];
     render();
 
     return {
         destroy() {
             stop.forEach(off => off());
             document.removeEventListener('keydown', onKey);
-            document.removeEventListener('visibilitychange', onVisible);
         },
     };
 }

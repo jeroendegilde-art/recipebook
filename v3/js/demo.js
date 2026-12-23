@@ -69,7 +69,7 @@ const RECIPES = [
         ['Kneed bloem, boter, suiker en de helft van het ei tot een deeg. Laat het 30 minuten rusten in de koelkast.', 'Verwarm de oven voor op 175 °C.', 'Schil de appels, snijd ze in blokjes en meng met rozijnen en kaneel.', 'Bekleed de vorm met deeg, strooi er paneermeel in en vul met de appels.', 'Leg er repen deeg over en bestrijk met ei.', 'Bak de taart 1 uur en 10 minuten.'], { favorite: true, cooked: [day(-200), day(-19)] }),
 ].map((recipe, i) => ({ ...recipe, createdAt: `${day(-10 - i * 9)}T18:00:00.000Z` }));
 
-const meal = (date, recipeId, order) => ({ date, recipeId, factor: 1, listed: false, order });
+const meal = (date, recipeId, order) => ({ date, recipeId, factor: 1, shopped: 0, order });
 
 const REMOVE = Symbol('remove');
 const db = window.RECIPE_DEMO?.db || {
@@ -98,6 +98,8 @@ const isMap = value => value && typeof value === 'object' && !Array.isArray(valu
 function merge(target, patch) {
     for (const [key, value] of Object.entries(patch)) {
         if (value === REMOVE) delete target[key];
+        // Just as in Firestore: an empty map replaces what was there.
+        else if (isMap(value) && Object.keys(value).length === 0) target[key] = {};
         else if (isMap(value)) { if (!isMap(target[key])) target[key] = {}; merge(target[key], value); } else target[key] = Array.isArray(value) ? [...value] : value;
     }
 }
@@ -124,6 +126,12 @@ export const backend = {
         if (!merging || !db[group][id]) db[group][id] = {};
         merge(db[group][id], data);
         notify(group === 'settings' ? `settings/${id}` : group);
+    },
+    async update([, , group, id], data) {
+        if (window.__failWrites) throw new Error('permission-denied');
+        if (!db[group][id]) return;
+        merge(db[group][id], data);
+        notify(group);
     },
     async remove([, , group, id]) { delete db[group][id]; notify(group); },
     removeField: () => REMOVE,

@@ -4,4 +4,9 @@
 
 export const isDemo = new URLSearchParams(location.search).has('demo') || !!window.RECIPE_DEMO;
 
-export const { backend } = await (isDemo ? import('./demo.js') : import('./firebase.js'));
+// Filled by loadBackend(). Not a top-level await: Safari has had trouble with
+// modules that wait while several others import them.
+export let backend = null;
+export async function loadBackend() {
+    ({ backend } = await (isDemo ? import('./demo.js') : import('./firebase.js')));
+}

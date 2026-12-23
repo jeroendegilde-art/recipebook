@@ -28,8 +28,8 @@ const TABLE = `
 chicken|chicken|meat|3|chicken|kip*|hen|drumstick|poussin|*kip
 turkey|chicken|meat|3|turkey|kalkoen*
 duck|chicken|meat|3|duck|eend|eendenborst*|confit de canard
-beef|steak|meat|3|beef|steak|rund*|biefstuk*|entrecote|ossenhaas|sukade*|ground beef|minced beef|bavette|short rib|brisket|stoofvlees|riblap*
-mince|steak|meat|3|mince|minced meat|ground meat|gehakt*|*gehakt|meatball
+beef|steak|meat|3|beef|steak|rund*|biefstuk*|entrecote|ossenhaas|sukade*|bavette|short rib|brisket|stoofvlees|riblap*
+mince|steak|meat|3|mince|minced beef|ground beef|minced pork|ground pork|minced meat|ground meat|gehakt*|*gehakt|meatball
 pork|steak|meat|3|pork|varken*|pulled pork|tenderloin|procureur|speklap*|spare rib|sparerib*|schnitzel
 lamb|steak|meat|3|lamb|lam|lams*
 sausage|bacon|meat|3|sausage|worst*|*worst|chorizo|merguez|salami|nduja
@@ -64,10 +64,10 @@ onion|onion|produce|1|onion|ui|uien|uitje|uitjes|shallot|sjalot*|red onion|rode 
 springonion|leek|produce|1|spring onion|scallion|green onion|lente ui|lente uien|lente uitjes|lenteui*|bosui|bosuitje|bosuitjes|bosuien|chive|bieslook
 leek|leek|produce|3|leek|prei|preien
 carrot|carrot|produce|2|carrot|wortel*|worteltje|winterpeen|bospeen|peen|parsnip|pastinaak
-chili|chili|produce|2|chili|chilli|chile|chilies|chillies|jalapeno|red chili|rode peper|rode pepers|groene peper|spaanse peper|chilipeper|rawit|habanero|birds eye chili
+chili|chili|produce|2|chili|chilli|chile|chilies|chillies|jalapeno|red chili|rode peper|rode pepers|groene peper|spaanse peper|chilipeper|pepers|rawit|habanero|birds eye chili
 chiliflakes|chili|spices|0|chili flake|chilli flake|red pepper flakes|chilivlokken|chilipoeder|chili powder|cayenne*|cayenne pepper|gochugaru
 hotsauce|chili|pantry|1|sambal*|sriracha|harissa|gochujang|hot sauce|chilisaus|sweet chili sauce|tabasco|curry paste|currypasta|red curry paste|green curry paste
-pepper|pepper|produce|3|bell pepper|red pepper|yellow pepper|green pepper|red bell pepper|yellow bell pepper|green bell pepper|orange bell pepper|paprika|paprikas|puntpaprika|pointed pepper|rode paprika|gele paprika
+pepper|pepper|produce|3|bell pepper|peppers|red pepper|yellow pepper|green pepper|red bell pepper|yellow bell pepper|green bell pepper|orange bell pepper|paprika|paprikas|puntpaprika|pointed pepper|rode paprika|gele paprika
 paprikaspice|spice|spices|0|smoked paprika|sweet paprika|paprika powder|paprikapoeder|gerookte paprikapoeder|ground paprika|tsp paprika|tbsp paprika|teaspoon paprika|tablespoon paprika|tl paprika|el paprika|gerookt paprikapoeder
 blackpepper|spice|spices|0|pepper|peper|black pepper|white pepper|zwarte peper|witte peper|peppercorn|peperkorrel|versgemalen peper
 salt|spice|spices|0|salt|zout|zeezout|sea salt|table salt|kosher salt|flaky salt
@@ -202,7 +202,7 @@ function scan(text) {
             const id = lookup(words.slice(i, i + size));
             if (!id) continue;
             used.fill(true, i, i + size);
-            if (id !== '-') found.push({ id, at: i });
+            if (id !== '-') found.push({ id, at: i, size });
         }
     }
     found.sort((a, b) => a.at - b.at);
@@ -261,18 +261,24 @@ function searchable(recipe) {
 // Words people type between ingredients.
 const FILLER = new Set(['and', 'en', 'with', 'met', 'the', 'de', 'het', 'a', 'een', 'of', 'or']);
 
+// Cuts, in both languages: "chicken breast" is "kipfilet".
+const CUTS = { breast: ['filet', 'borst'], breasts: ['filet', 'borst'], fillet: ['filet'], filet: ['breast', 'fillet'], borst: ['breast'],
+    thigh: ['dij'], thighs: ['dij'], dij: ['thigh'], dijen: ['thigh'], wing: ['vleugel'], wings: ['vleugel'], leg: ['bout', 'poot'], legs: ['bout', 'poot'], bout: ['leg'] };
+
 /** A food word also finds the same food in the other language. */
 export function matchesQuery(recipe, query) {
     const parts = tokens(query).filter((word, i, all) => all.length === 1 || !FILLER.has(word));
     if (parts.length === 0) return true;
     const { text, foods } = searchable(recipe);
     if (parts.every(word => text.includes(word))) return true;
-    const phrase = scan(query);
     // A phrase such as "sweet potato" is one food, not two words.
-    if (phrase.length > 0 && tokens(query).length > 1 && phrase.length === 1 && foods.has(phrase[0].id)
-        && lookup(tokens(query)) === phrase[0].id) return true;
+    const covered = new Set();
+    const all = tokens(query);
+    for (const { id, at, size } of scan(query)) {
+        if (size > 1 && foods.has(id)) all.slice(at, at + size).forEach(word => covered.add(word));
+    }
     return parts.every(word => {
-        if (text.includes(word)) return true;
+        if (covered.has(word) || text.includes(word) || CUTS[word]?.some(cut => text.includes(cut))) return true;
         const id = lookup([word]);
         return !!id && id !== '-' && foods.has(id);
     });
@@ -318,6 +324,10 @@ const GROUPS = [
     [new Set(['nuts', 'noten']), new Set(['nuts'])],
 ];
 
+// "Snijd de peper fijn" is about the chili, "voeg peper en zout toe" is not.
+const CUTTING = /\b(snij\w*|hak\w*|halveer\w*|zaadjes|zaadlijsten|slic\w+|chop\w*|dic(?:e|ed|ing)|cut|seeds?|deseed\w*|halv\w+|strips?|reepjes|ringe?n?|ringetjes)\b/;
+const SEASONING = /\b(salt|zout)\b\W+(?:and\b|en\b|&)?\W*(?:\w+\W+){0,2}(pepper|peper)\b|\b(pepper|peper)\b\W+(?:and\b|en\b|&)?\W*(salt|zout)\b/;
+
 /**
  * The ingredients a step mentions, as indexes into recipe.ingredients.
  * Better one too few than a wrong one: a vague word never counts.
@@ -335,6 +345,13 @@ export function ingredientsInStep(step, ingredients) {
         return { index, food: mainConcept(text), roots, matched: roots.filter(word => stepRoots.has(word)) };
     }).filter(line => line && line.food !== 'water');
 
+    const fresh = lines.filter(line => ['chili', 'pepper'].includes(line.food) && line.matched.some(word => ['peper', 'pepper'].includes(word)));
+    if (stepFoods.has('blackpepper') && fresh.length > 0 && !SEASONING.test(normalize(step))
+        && (CUTTING.test(normalize(step)) || !lines.some(line => line.food === 'blackpepper'))) {
+        stepFoods.delete('blackpepper');
+        fresh.forEach(line => stepFoods.add(family(line.food)));
+    }
+
     const pepperLine = lines.some(line => line.food === 'pepper');
     const hits = lines.filter(({ food, roots, matched }) => {
         if (!food) return matched.length > 0;
@@ -343,6 +360,8 @@ export function ingredientsInStep(step, ingredients) {
         if (food === 'paprikaspice' && !pepperLine && stepRoots.has('paprika')) return true;
         if (MIXED.has(food)) return matched.length > 0;
         if (stepFoods.has(family(food))) return true;
+        // "Peppers" and "pepers" are never the spice.
+        if (food === 'blackpepper') return false;
         // "the thighs" for "chicken thighs": the last word, unless it is a food of its own.
         const head = roots[roots.length - 1];
         return !!head && stepRoots.has(head) && [null, food].includes(lookup([head]));

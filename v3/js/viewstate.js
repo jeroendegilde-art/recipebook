@@ -3,6 +3,16 @@
 
 import { ingredientKey, parseServings, withServings } from './quantity.js';
 
+// Some browsers refuse storage altogether. Then it lives in memory, so scaling
+// and ticking off still work during this visit.
+function storageOr(name) {
+    try { if (window[name]) return window[name]; } catch { /* refused */ }
+    const values = new Map();
+    return { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); }, removeItem: key => { values.delete(key); } };
+}
+const localStorage = storageOr('localStorage');
+const sessionStorage = storageOr('sessionStorage');
+
 function read(storage, key, fallback) {
     try {
         const raw = storage.getItem(key);
@@ -93,3 +103,8 @@ export function applyTheme() {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1b0a1e' : '#ffffff');
 }
+
+// --- What you typed in a form and did not save yet. ---
+
+export const getDraft = key => read(sessionStorage, `rb3:draft:${key}`, null);
+export const setDraft = (key, draft) => write(sessionStorage, `rb3:draft:${key}`, draft);

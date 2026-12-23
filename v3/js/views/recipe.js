@@ -162,7 +162,7 @@ export function mountRecipe(container, id) {
         if (!recipe || busy) return;
         const ok = await confirmDialog({
             title: 'Read again?',
-            body: 'Title, ingredients, method and notes will be overwritten.',
+            body: 'Title, ingredients and method will be overwritten. Your notes and your own photo stay.',
             confirmLabel: 'Read again',
         });
         if (!ok) return;
@@ -183,16 +183,22 @@ export function mountRecipe(container, id) {
                 base.notes ? `Notes: ${base.notes}` : '',
             ].join('\n');
             const result = await extractRecipeWithClaude(text, recipe.source || '');
-            if (!result.ingredients?.length) throw new Error('No recipe found');
+            // Half a recipe must not replace a whole one.
+            if (!result.ingredients?.length || (recipe.instructions.length > 0 && !result.instructions?.length)) throw new Error('No recipe found');
+            const now = getRecipe(id);
+            if (!now) return;
+            const before = { title: now.title, ingredients: now.ingredients, instructions: now.instructions, notes: now.notes, servings: now.servings };
+            const ownPhoto = now.photoStripped || now.image.startsWith('data:');
+            if (!ownPhoto) before.image = now.image;
             updateRecipe(id, {
                 title: result.title || recipe.title,
                 ingredients: result.ingredients,
-                instructions: result.instructions,
-                notes: result.notes || '',
+                instructions: result.instructions || [],
+                notes: now.notes || result.notes || '',
                 servings: result.servings || recipe.servings || '',
-                image: fresh?.image || recipe.image || '',
+                ...(!ownPhoto && fresh?.image ? { image: fresh.image } : {}),
             });
-            toast('Recipe updated');
+            toast('Recipe updated', { action: 'Undo', onAction: () => updateRecipe(id, before) });
         } catch (error) {
             toast(translateError(error), { tone: 'error', duration: 6000 });
         } finally {
@@ -297,6 +303,7 @@ export function mountRecipe(container, id) {
             h('button', {
                 class: 'btn btn-small', type: 'button',
                 onclick: () => {
+                    if (today() !== now) { render(true); return; } // past midnight on this screen
                     if (made) { updateRecipe(id, { cooked: recipe.cooked.filter(date => date !== now) }); return; }
                     const undo = markCooked(id);
                     toast('Added to your cooking log', { action: 'Undo', onAction: undo });
@@ -381,7 +388,7 @@ export function mountRecipe(container, id) {
         );
     }
 
-    const stop = ['recipes', 'folders', 'settings', 'meals'].map(topic => on(topic, () => render()));
+    const stop = ['recipes', 'folders', 'settings', 'meals', 'day'].map(topic => on(topic, () => render()));
     render();
 
     return {

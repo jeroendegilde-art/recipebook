@@ -6,7 +6,7 @@
 //   settings/shopping.meals    the week menu
 //   settings/shopping.aisles   { [product key]: aisle }   where you moved an item
 
-import { backend } from './backend.js';
+import { backend, loadBackend } from './backend.js';
 import { parseItem, mergeAmounts, productKey } from './shopping.js';
 
 export const state = {
@@ -19,8 +19,9 @@ export const state = {
     // picks: the product you chose per store, { [product key]: { ah: { l, n, s, p }, jumbo: {...} } }
     // terms: the Dutch store name of a product, { [product key]: 'knoflook' }
     shopping: { items: [], prices: {}, picks: {}, terms: {}, aisles: {} },
-    meals: [],          // the week menu: [{ id, date: 'YYYY-MM-DD', recipeId, factor, listed }]
+    meals: [],          // the week menu: [{ id, date: 'YYYY-MM-DD', recipeId, factor, shopped, listed }]
     sync: 'connecting', // 'connecting' | 'saving' | 'synced' | 'offline' | 'error'
+    settingsReady: false, // true once the settings have arrived: before that, empty means "not known yet"
     loaded: false,      // true once recipes have arrived from cache or cloud
 };
 
@@ -49,8 +50,12 @@ const asLines = value => (Array.isArray(value) ? value.map(asText).map(s => s.tr
 
 const isDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value);
 
+// In the local copy your own photo is left out (see writeCache). Such a recipe
+// carries this mark until the cloud version arrives. It is never stored.
+const NO_PHOTO = 'photoStripped';
+
 export function normalizeRecipe(raw) {
-    return {
+    const recipe = {
         ...raw,
         id: asText(raw.id),
         title: asText(raw.title).trim() || 'Untitled recipe',
@@ -65,6 +70,15 @@ export function normalizeRecipe(raw) {
         createdAt: asText(raw.createdAt),
         cooked: [...new Set(asLines(raw.cooked).filter(isDate))].sort(),
     };
+    if (recipe.image) delete recipe[NO_PHOTO];
+    return recipe;
+}
+
+/** What goes to the cloud: without the mark, and without claiming there is no photo. */
+function storable(recipe) {
+    if (!recipe[NO_PHOTO]) return recipe;
+    const { [NO_PHOTO]: mark, image, ...rest } = recipe;
+    return rest;
 }
 
 function normalizeFolder(raw) {
@@ -97,7 +111,7 @@ function writeCache() {
     try {
         localStorage.setItem(cacheKey(state.user.uid), JSON.stringify({
             // Your own photos are inside the recipe and large. Firestore keeps those.
-            recipes: state.recipes.map(r => (r.image.startsWith('data:') ? { ...r, image: '' } : r)),
+            recipes: state.recipes.map(r => (r.image.startsWith('data:') ? { ...r, image: '', [NO_PHOTO]: true } : r)),
             folders: state.folders,
         }));
     } catch { /* storage full or blocked: the app carries on without a cache */ }
@@ -184,6 +198,9 @@ function shoppingChanged() {
 // --- The week menu. Lives in the document of the shopping list, which v2 already
 // uses, so it needs no new access rules. v2 leaves fields it does not know alone. ---
 
+const factorOf = raw => (typeof raw.factor === 'number' && raw.factor > 0 ? raw.factor : 1);
+const shoppedFor = raw => (typeof raw.shopped === 'number' && raw.shopped > 0 ? raw.shopped : 0);
+
 function normalizeMeals(data) {
     return Object.entries(data?.meals && typeof data.meals === 'object' ? data.meals : {})
         .filter(([, raw]) => raw && typeof raw === 'object' && isDate(asText(raw.date)) && raw.recipeId)
@@ -191,8 +208,11 @@ function normalizeMeals(data) {
             id,
             date: raw.date,
             recipeId: asText(raw.recipeId),
-            factor: typeof raw.factor === 'number' && raw.factor > 0 ? raw.factor : 1,
-            listed: raw.listed === true,  // its ingredients are on the shopping list
+            factor: factorOf(raw),
+            // For how much you already shopped: 0 is not yet. Cook more later, and
+            // only the difference is still needed.
+            shopped: shoppedFor(raw),
+            listed: shoppedFor(raw) > 0 && shoppedFor(raw) >= factorOf(raw) - 1e-9,
             order: typeof raw.order === 'number' ? raw.order : 0,
         }))
         .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.order - b.order || (a.id < b.id ? -1 : 1)));
@@ -233,7 +253,8 @@ function setSync(value) {
 
 // --- Signing in and listening ---
 
-export function init() {
+export async function init() {
+    await loadBackend();
     backend.onAuth(user => {
         stopListening();
         state.user = user;
@@ -245,6 +266,7 @@ export function init() {
             state.settings = { apiKey: '', model: '', nookUrl: '', nookToken: '' };
             state.shopping = normalizeShopping(null);
             state.meals = [];
+            state.settingsReady = false;
             state.loaded = false;
             emit('auth', null);
             return;
@@ -264,6 +286,12 @@ export function init() {
 
     window.addEventListener('online', () => { if (state.sync === 'offline') setSync('connecting'); refreshSync(); });
     window.addEventListener('offline', () => { if (!writeFailed) setSync('offline'); });
+
+    // An app stays open for days. At midnight "today" is another day.
+    let day = today();
+    const checkDay = () => { if (today() !== day) { day = today(); emit('day'); } };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDay(); });
+    setInterval(checkDay, 30000);
 }
 
 // Our own change comes back from the cloud a moment later. Redrawing for that
@@ -274,19 +302,42 @@ const ordered = value => (Array.isArray(value) ? value.map(ordered)
 const same = (a, b) => JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
 const sameRecipes = (a, b) => a.length === b.length && a.every((recipe, i) => same(recipe, b[i]));
 
+// Until the server has answered, a snapshot from the device can be incomplete:
+// empty, or only the change you just made. Then it adds to what we have and
+// takes nothing away. v2 took it literally and lost its offline copy.
+function mergeById(known, docs) {
+    const all = new Map(known.map(item => [item.id, item]));
+    for (const doc of docs) all.set(doc.id, { ...all.get(doc.id), ...doc });
+    return [...all.values()];
+}
+
+function mergeMaps(known, fresh) {
+    const out = { ...known };
+    for (const [key, value] of Object.entries(fresh || {})) {
+        out[key] = value && typeof value === 'object' && !Array.isArray(value) && out[key] && typeof out[key] === 'object' ? { ...out[key], ...value } : value;
+    }
+    return out;
+}
+
 function startListening(uid) {
+    const answered = { recipes: false, folders: false, shopping: false };
+    // First answer from the server? Then always compare, also when Firestore says nothing changed.
+    const complete = (name, meta) => {
+        const first = !meta.fromCache && !answered[name];
+        if (first) answered[name] = true;
+        return { first, partial: !answered[name] };
+    };
     setSync(navigator.onLine ? 'connecting' : 'offline');
     const failed = error => { console.error('Sync error', error); writeFailed = true; setSync('error'); };
 
     unsubscribers = [
         backend.watchCollection(['users', uid, 'recipes'], (docs, meta) => {
             lastMeta = meta;
-            // Without a connection and without its own copy, Firestore reports an
-            // empty collection. That is "I do not know", not "there is nothing":
-            // keep what we have. v2 took it literally and lost its offline copy.
-            const unknown = meta.fromCache && docs.length === 0;
-            if (!unknown && (meta.changed || !state.loaded || docs.length !== state.recipes.length)) {
-                const recipes = sortRecipes(docs.filter(d => d && d.id).map(normalizeRecipe));
+            const { first, partial } = complete('recipes', meta);
+            const unknown = partial && docs.length === 0;
+            if (!unknown && (first || meta.changed || !state.loaded || docs.length !== state.recipes.length)) {
+                const known = docs.filter(d => d && d.id);
+                const recipes = sortRecipes((partial ? mergeById(state.recipes, known) : known).map(normalizeRecipe));
                 if (!state.loaded || !sameRecipes(recipes, state.recipes)) {
                     state.recipes = recipes;
                     state.loaded = true;
@@ -298,9 +349,11 @@ function startListening(uid) {
         }, failed),
 
         backend.watchCollection(['users', uid, 'folders'], (docs, meta) => {
-            if (meta.fromCache && docs.length === 0) return;
-            if (!meta.changed && docs.length === state.folders.length) return;
-            const folders = sortFolders(docs.filter(d => d && d.id).map(normalizeFolder));
+            const { first, partial } = complete('folders', meta);
+            if (partial && docs.length === 0) return;
+            if (!first && !meta.changed && docs.length === state.folders.length) return;
+            const known = docs.filter(d => d && d.id);
+            const folders = sortFolders((partial ? mergeById(state.folders, known) : known).map(normalizeFolder));
             if (folders.length === state.folders.length && folders.every((f, i) => same(f, state.folders[i]))) return;
             state.folders = folders;
             writeCache();
@@ -310,20 +363,30 @@ function startListening(uid) {
         // v1 keeps all settings in a single document with this name.
         backend.watchDoc(['users', uid, 'settings', 'apiKey'], (data, meta) => {
             if (!data && meta.fromCache) return;
+            // From the device it can be one field you just saved, not all of them.
+            const value = (field, own) => (meta.fromCache && !(field in data) ? state.settings[own] : asText(data?.[field]));
             state.settings = {
-                apiKey: asText(data?.claudeApiKey),
-                model: asText(data?.model),
-                nookUrl: asText(data?.nookUrl),
-                nookToken: asText(data?.nookToken),
+                apiKey: value('claudeApiKey', 'apiKey'),
+                model: value('model', 'model'),
+                nookUrl: value('nookUrl', 'nookUrl'),
+                nookToken: value('nookToken', 'nookToken'),
             };
+            state.settingsReady = true;
             emit('settings');
         }, error => console.error('Loading settings failed', error)),
 
         // Next to the settings document, so it falls under the same access rules.
         backend.watchDoc(['users', uid, 'settings', 'shopping'], (data, meta) => {
             if (!data && meta.fromCache) return;
-            const shopping = normalizeShopping(data);
-            const meals = normalizeMeals(data);
+            const { partial } = complete('shopping', meta);
+            const byId = list => Object.fromEntries(list.map(item => [item.id, item]));
+            const all = !partial ? data : {
+                items: mergeMaps(byId(state.shopping.items), data.items),
+                meals: mergeMaps(byId(state.meals), data.meals),
+                ...Object.fromEntries(['prices', 'picks', 'terms', 'aisles'].map(field => [field, mergeMaps(state.shopping[field], data[field])])),
+            };
+            const shopping = normalizeShopping(all);
+            const meals = normalizeMeals(all);
             if (!same(shopping, state.shopping)) { state.shopping = shopping; shoppingChanged(); }
             if (!same(meals, state.meals)) { state.meals = meals; mealsChanged(); }
         }, error => console.error('Loading the shopping list failed', error)),
@@ -356,10 +419,11 @@ function withoutUndefined(object) {
     return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 }
 
-async function write(path, data, options) {
+async function write(path, data, { existing = false, ...options } = {}) {
     if (!state.user) throw new Error('Not signed in');
     try {
-        await backend.set(path, withoutUndefined(data), options);
+        if (existing) await backend.update(path, withoutUndefined(data));
+        else await backend.set(path, withoutUndefined(data), options);
     } catch (error) {
         console.error('Saving failed', error);
         writeFailed = true;
@@ -385,7 +449,7 @@ export function getFolder(id) {
 }
 
 export function addRecipe(data) {
-    const recipe = normalizeRecipe({ ...data, id: newId(), createdAt: new Date().toISOString() });
+    const recipe = normalizeRecipe({ ...storable(data), id: newId(), createdAt: new Date().toISOString() });
     state.recipes = sortRecipes([recipe, ...state.recipes]);
     writeCache();
     emit('recipes');
@@ -399,10 +463,11 @@ export function updateRecipe(id, patch) {
     if (!current) return null;
     const changes = { ...patch, updatedAt: new Date().toISOString() };
     const updated = normalizeRecipe({ ...current, ...changes });
+    if ('image' in patch) delete updated[NO_PHOTO];
     state.recipes = state.recipes.map(r => (r.id === id ? updated : r));
     writeCache();
     emit('recipes');
-    write(recipePath(id), { ...changes, id }, { merge: true }).catch(() => {});
+    write(recipePath(id), { ...changes, id }, { existing: true }).catch(() => {});
     return updated;
 }
 
@@ -419,7 +484,7 @@ export function deleteRecipe(id) {
         state.recipes = sortRecipes([removed, ...state.recipes.filter(r => r.id !== id)]);
         writeCache();
         emit('recipes');
-        write(recipePath(id), removed).catch(() => {});
+        write(recipePath(id), storable(removed)).catch(() => {});
     };
 }
 
@@ -429,7 +494,7 @@ export async function importRecipes(list) {
     const incoming = list
         .filter(item => item && typeof item === 'object' && (item.title || item.ingredients))
         .map(item => normalizeRecipe({
-            ...item,
+            ...storable(item),
             id: asText(item.id) || newId(),
             createdAt: asText(item.createdAt) || new Date().toISOString(),
         }))
@@ -460,7 +525,7 @@ export function renameFolder(id, name) {
     state.folders = state.folders.map(f => (f.id === id ? { ...f, ...changes } : f));
     writeCache();
     emit('folders');
-    write(folderPath(id), { ...changes, id }, { merge: true }).catch(() => {});
+    write(folderPath(id), { ...changes, id }, { existing: true }).catch(() => {});
 }
 
 /** Deletes the collection. The recipes in it remain, without a collection. */
@@ -482,7 +547,7 @@ export function moveFolder(id, direction) {
     writeCache();
     emit('folders');
     state.folders.forEach(folder => {
-        write(folderPath(folder.id), { id: folder.id, order: folder.order }, { merge: true }).catch(() => {});
+        write(folderPath(folder.id), { id: folder.id, order: folder.order }, { existing: true }).catch(() => {});
     });
 }
 
@@ -495,7 +560,10 @@ function storedItem(item) {
     return { id, amount, name, count, checked, recipeTitle, order };
 }
 
+// Firestore takes an empty map literally, also when merging: it would replace
+// the whole list. So never write one.
 function writeItems(items) {
+    if (items.length === 0) return;
     const data = Object.fromEntries(items.map(item => [item.id, storedItem(item)]));
     write(shoppingPath(), { items: data }, { merge: true }).catch(() => {});
 }
@@ -608,6 +676,7 @@ export function setOffers(offers) {
         if (Object.keys(pickEntry).length > 0) picks[key] = pickEntry; else delete picks[key];
     }
 
+    if (Object.keys(data.prices).length === 0) return;
     state.shopping = { ...state.shopping, prices, picks };
     shoppingChanged();
     write(shoppingPath(), data, { merge: true }).catch(() => {});
@@ -661,7 +730,8 @@ export function markCooked(id, note = '') {
 // --- The week menu ---
 
 function writeMeals(meals) {
-    const data = Object.fromEntries(meals.map(({ id, ...meal }) => [id, meal]));
+    if (meals.length === 0) return;
+    const data = Object.fromEntries(meals.map(({ id, listed, ...meal }) => [id, meal]));
     write(shoppingPath(), { meals: data }, { merge: true }).catch(() => {});
 }
 
@@ -674,7 +744,7 @@ function setMeals(meals) {
 export function addMeals(entries) {
     let order = Date.now();
     const fresh = entries.map(entry => ({
-        id: newId(), date: entry.date, recipeId: entry.recipeId, factor: entry.factor || 1, listed: false, order: order++,
+        id: newId(), date: entry.date, recipeId: entry.recipeId, factor: entry.factor || 1, shopped: 0, order: order++,
     }));
     setMeals([...state.meals, ...fresh]);
     writeMeals(fresh);
@@ -684,9 +754,11 @@ export function addMeals(entries) {
     return () => removeMeals(fresh.map(meal => meal.id));
 }
 
+/** patch: the fields to change, or a function that gives them per meal. */
 export function updateMeals(ids, patch) {
     const wanted = new Set(ids);
-    const changed = state.meals.filter(meal => wanted.has(meal.id)).map(meal => ({ ...meal, ...patch }));
+    const changed = state.meals.filter(meal => wanted.has(meal.id))
+        .map(meal => ({ ...meal, ...(typeof patch === 'function' ? patch(meal) : patch) }));
     if (changed.length === 0) return;
     setMeals([...state.meals.filter(meal => !wanted.has(meal.id)), ...changed]);
     writeMeals(changed);
@@ -698,7 +770,17 @@ export function removeMeals(ids) {
     if (removed.length === 0) return () => {};
     setMeals(state.meals.filter(meal => !gone.has(meal.id)));
     write(shoppingPath(), { meals: Object.fromEntries(removed.map(meal => [meal.id, backend.removeField()])) }, { merge: true }).catch(() => {});
-    return () => { setMeals([...state.meals, ...removed]); writeMeals(removed); };
+    return () => { setMeals([...state.meals.filter(meal => !gone.has(meal.id)), ...removed]); writeMeals(removed); };
+}
+
+/** Settles once the settings are known, or after `patience` ms without an answer. */
+export function settingsReady(patience = 4000) {
+    if (state.settingsReady) return Promise.resolve();
+    return new Promise(resolve => {
+        const stop = on('settings', done);
+        const timer = setTimeout(done, patience);
+        function done() { stop(); clearTimeout(timer); resolve(); }
+    });
 }
 
 export async function saveSettings(patch) {

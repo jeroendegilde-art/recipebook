@@ -5,25 +5,45 @@ import { isHeading } from './quantity.js';
 
 const FRACTION = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 };
 const NUM = '(?:\\d+\\s*[½¼¾⅓⅔]|\\d+\\s+\\d\\/\\d|\\d\\/\\d|\\d+(?:[.,]\\d+)?|[½¼¾⅓⅔])';
-const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, een: 1, twee: 2, drie: 3, vier: 4, vijf: 5, tien: 10, vijftien: 15, twintig: 20, dertig: 30 };
-const HOUR = 'hours?|hrs?|hr|uren|uur|uurtje';
-const MINUTE = 'minutes?|mins?|minuten|minuut|minuutjes';
-const SECOND = 'seconds?|secs?|seconden|seconde';
-const RANGE = '(?:\\s*(?:-|–|—|to|tot|à|or|of)\\s*(?:about\\s+)?)';
-const VALUE = `(?:${NUM}|\\b(?:${Object.keys(WORDS).join('|')})\\b)`;
 
+// Numbers in words, up to ninety-nine, in English and Dutch.
+const WORDS = (() => {
+    const words = { a: 1, an: 1, één: 1, anderhalf: 1.5, anderhalve: 1.5, half: 0.5, halve: 0.5, 'half a': 0.5, 'half an': 0.5, 'a half': 0.5, 'een half': 0.5, 'een halve': 0.5 };
+    const en = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+    const nl = 'een twee drie vier vijf zes zeven acht negen tien elf twaalf dertien veertien vijftien zestien zeventien achttien negentien'.split(' ');
+    en.forEach((word, i) => { words[word] = i + 1; });
+    nl.forEach((word, i) => { words[word] = i + 1; });
+    nl.slice(0, 9).forEach((word, i) => ['ën', 'en', 'eneen', 'ëneen'].forEach(joint => ['half', 'halve'].forEach(half => { words[`${word}${joint}${half}`] = i + 1.5; })));
+    'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').forEach((tens, t) => {
+        words[tens] = (t + 2) * 10;
+        en.slice(0, 9).forEach((unit, i) => ['-', ' ', ''].forEach(joint => { words[`${tens}${joint}${unit}`] = (t + 2) * 10 + i + 1; }));
+    });
+    'twintig dertig veertig vijftig zestig zeventig tachtig negentig'.split(' ').forEach((tens, t) => {
+        words[tens] = (t + 2) * 10;
+        nl.slice(0, 9).forEach((unit, i) => ['ën', 'en'].forEach(joint => { words[`${unit}${joint}${tens}`] = (t + 2) * 10 + i + 1; }));
+    });
+    return words;
+})();
+const WORD = Object.keys(WORDS).sort((a, b) => b.length - a.length).join('|');
+
+const QUARTER = "quarters? of an hour|quarter[- ]?hours?|kwartier(?:en|tjes?)?|kwart van een uur|kwart uur";
+const HOUR = '(?:of an )?hours?|hrs?|uren|uurtje|uur';
+const MINUTE = 'minutes?|mins?|minuten|minuutjes?|minuut';
+const SECOND = 'seconds?|secs?|seconden|seconde';
+const HALF = '(?:\\s*(?:and|en|&)\\s*(?:a|an|een)?\\s*(?:half|halve)\\b)';
+const VALUE = `(?:${NUM}|(?:${WORD})(?![a-zà-ÿ]))`;
+const JOINED = `(?:${NUM}|(?:${WORD}))`; // "halfuur", "half uur"
+
+// value, half, [range, value, half], unit, and what may follow: "and a half", "15 minutes", "een kwartier"
 const TIME = new RegExp(
-    `(half an hour|(?:een )?half uur(?:tje)?|half ?uurtje|an hour and a half|anderhalf uur|(?:three )?quarters? of an hour|(?:een )?kwartier(?:tje)?|\\ban hour\\b)`
-    + `|(${VALUE})(?:${RANGE}(${VALUE}))?[\\s-]*(${HOUR}|${MINUTE}|${SECOND})\\b`
-    + `(?:(?:\\s*(?:and|en|,))?\\s*(${NUM})\\s*(${MINUTE})\\b)?`,
+    `(${JOINED})(${HALF})?(?:(\\s*(?:-|–|—|\\b(?:to|tot|or|of|and|en)\\b|à)\\s*(?:about\\s+)?)(${VALUE})(${HALF})?)?[\\s-]*(${QUARTER}|${HOUR}|${MINUTE}|${SECOND})(?![a-zà-ÿ])`
+    + `(?:(${HALF})(?!\\s*(?:${HOUR}|${MINUTE}))|\\s*(?:,|and\\b|en\\b)?\\s*(${VALUE})?[\\s-]*(${QUARTER}|quarter|kwart|${MINUTE})(?![a-zà-ÿ]))?`
+    + `|(quarter of an hour|kwartier(?:tje)?|kwart van een uur)(?![a-zà-ÿ])`,
     'gi',
 );
-const FIXED = [
-    [/three quarters/i, 45], [/an hour and a half|anderhalf/i, 90], [/quarter|kwartier/i, 15], [/half/i, 30], [/an hour/i, 60],
-];
 
 function toNumber(text) {
-    const value = String(text).trim().toLowerCase();
+    const value = String(text).trim().toLowerCase().replace(/\s+/g, ' ');
     if (WORDS[value]) return WORDS[value];
     let m = /^(\d+)?\s*([½¼¾⅓⅔])$/.exec(value);
     if (m) return Number(m[1] || 0) + FRACTION[m[2]];
@@ -32,7 +52,7 @@ function toNumber(text) {
     return Number(value.replace(',', '.'));
 }
 
-const unitSeconds = unit => (/^(h|u)/i.test(unit) ? 3600 : /^s/i.test(unit) ? 1 : 60);
+const unitSeconds = unit => (/quarter|kwart/i.test(unit) ? 900 : /^(h|u|of)/i.test(unit) ? 3600 : /^s/i.test(unit) ? 1 : 60);
 
 /**
  * Times in a step: [{ start, end, text, seconds, max }]. A range counts from
@@ -42,21 +62,30 @@ export function findTimes(step) {
     const text = String(step ?? '');
     const times = [];
     for (const m of text.matchAll(TIME)) {
+        // The tail of a longer word or number ("honderdtwintig minuten"): no
+        // timer is better than a wrong one.
+        if (/[a-zà-ÿ\d]$/i.test(text.slice(0, m.index)) || /\d[.,/]$/.test(text.slice(0, m.index))) continue;
+        let start = m.index;
         let seconds;
         let max;
-        if (m[1]) {
-            seconds = max = FIXED.find(([pattern]) => pattern.test(m[1]))[1] * 60;
+        if (m[10]) {
+            seconds = max = 900;
         } else {
-            const unit = unitSeconds(m[4]);
-            const extra = m[5] ? toNumber(m[5]) * 60 : 0;
-            seconds = toNumber(m[2]) * unit + extra;
-            max = m[3] ? toNumber(m[3]) * unit + extra : seconds;
+            const unit = unitSeconds(m[6]);
+            const extra = m[7] ? unit / 2 : m[9] ? (m[8] ? toNumber(m[8]) : 1) * unitSeconds(m[9]) : 0;
+            const first = toNumber(m[1]) + (m[2] ? 0.5 : 0);
+            const second = m[4] ? toNumber(m[4]) + (m[5] ? 0.5 : 0) : first;
+            // "between 20 and 25 minutes" is a range, "step 2 and 5 minutes" is not.
+            const range = !m[3] || !/and|en/i.test(m[3]) || /(between|tussen)( de)?\s*$/i.test(text.slice(0, m.index));
+            if (!range) start += m[1].length + (m[2] || '').length + m[3].length;
+            seconds = (range ? first : second) * unit + extra;
+            max = second * unit + extra;
         }
         seconds = Math.round(seconds);
         max = Math.round(Math.max(seconds, max));
         if (!(seconds >= 5) || seconds > 24 * 3600) continue;
         // "every 10 minutes", "after 5 minutes" is still a useful timer; "5 minutes per side" too.
-        times.push({ start: m.index, end: m.index + m[0].length, text: m[0], seconds, max });
+        times.push({ start, end: m.index + m[0].length, text: text.slice(start, m.index + m[0].length), seconds, max });
     }
     return times;
 }

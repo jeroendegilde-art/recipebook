@@ -9,7 +9,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
 import {
     initializeFirestore, persistentLocalCache, persistentMultipleTabManager, waitForPendingWrites, terminate, clearIndexedDbPersistence,
-    collection, doc, setDoc, deleteDoc, onSnapshot, deleteField,
+    collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 import {
     getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged,
@@ -82,6 +82,14 @@ export const backend = {
     /** Write a document. With merge only the given fields are changed. */
     set(path, data, { merge = false } = {}) {
         return setDoc(doc(db, ...path), data, merge ? { merge: true } : undefined);
+    },
+
+    /** Change fields of a document that exists. Never brings back a deleted one. */
+    async update(path, data) {
+        try { await updateDoc(doc(db, ...path), data); } catch (error) {
+            // Deleted on another device in the meantime. Nothing left to change.
+            if (error?.code !== 'not-found') throw error;
+        }
     },
 
     remove(path) {

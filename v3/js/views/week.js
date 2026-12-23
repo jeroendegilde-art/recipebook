@@ -33,6 +33,10 @@ export function mountWeek(container) {
     // Meals of a deleted recipe stay out of sight.
     const mealsOn = date => state.meals.filter(meal => meal.date === date && getRecipe(meal.recipeId));
 
+    // Shopped for 4 and now 5 come: only the fifth serving goes on the list.
+    // Shopping again for a meal that was complete means all of it.
+    const stillNeeded = meal => (meal.listed ? meal.factor : meal.factor - meal.shopped);
+
     function open(meal) {
         const recipe = getRecipe(meal.recipeId);
         setFactor(recipe, meal.factor);
@@ -49,7 +53,7 @@ export function mountWeek(container) {
         const recipe = getRecipe(meal.recipeId);
         const base = parseServings(recipe.servings);
         const count = base ? Math.max(1, Math.round(base * meal.factor)) : 0;
-        const resize = to => { updateMeals([meal.id], { factor: to / base, listed: false }); };
+        const resize = to => { updateMeals([meal.id], { factor: to / base }); };
         actionSheet(recipe.title, [
             { label: 'Open recipe', icon: 'book', onSelect: () => open(meal) },
             { label: 'Move to another day', icon: 'week', onSelect: () => openDaySheet(recipe, { title: 'Move to', onPick: date => {
@@ -59,7 +63,7 @@ export function mountWeek(container) {
             } }) },
             base && { label: `Cook more: ${withServings(recipe.servings, count + 1)}`, icon: 'plus', onSelect: () => resize(count + 1) },
             base && count > 1 && { label: `Cook less: ${withServings(recipe.servings, count - 1)}`, icon: 'minus', onSelect: () => resize(count - 1) },
-            { label: 'Shop for this meal', icon: 'basket', onSelect: () => openAddToListSheet([{ recipe, factor: meal.factor }], { mealIds: [meal.id] }) },
+            { label: 'Shop for this meal', icon: 'basket', onSelect: () => openAddToListSheet([{ recipe, factor: stillNeeded(meal) }], { mealIds: [meal.id] }) },
             { label: 'Remove from the menu', icon: 'trash', danger: true, onSelect: () => {
                 const undo = removeMeals([meal.id]);
                 toast('Removed from the menu', { action: 'Undo', onAction: undo });
@@ -114,7 +118,7 @@ export function mountWeek(container) {
         replaceChildren(actions,
             toShop.length > 0 && h('button', {
                 class: `btn ${unlisted.length ? 'btn-primary' : ''}`, type: 'button',
-                onclick: () => openAddToListSheet(shopFor.map(meal => ({ recipe: getRecipe(meal.recipeId), factor: meal.factor })), { mealIds: shopFor.map(meal => meal.id) }),
+                onclick: () => openAddToListSheet(shopFor.map(meal => ({ recipe: getRecipe(meal.recipeId), factor: stillNeeded(meal) })), { mealIds: shopFor.map(meal => meal.id) }),
             }, icon('basket'), unlisted.length ? `Shop for ${plural(unlisted.length, 'meal')}` : 'Shop again'),
             openDays.length > 0 && state.recipes.length > 0 && h('button', {
                 class: 'btn', type: 'button',
@@ -132,7 +136,7 @@ export function mountWeek(container) {
         );
     }
 
-    const stop = [on('meals', render), on('recipes', render)];
+    const stop = [on('meals', render), on('recipes', render), on('day', render)];
     render();
     return { destroy() { stop.forEach(off => off()); } };
 }

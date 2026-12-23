@@ -4,9 +4,9 @@
 // put while you look at a recipe. Cook mode lies on top of the recipe for the
 // same reason.
 
-import { h, icon, replaceChildren, toast, dismissToast, calmMotion } from './dom.js';
+import { h, icon, replaceChildren, toast, dismissToast, closeDialogs, calmMotion } from './dom.js';
 import { isDemo } from './backend.js';
-import { state, on, init as initStore, signIn, getRecipe, updateRecipe, currentModel } from './store.js';
+import { state, on, init as initStore, signIn, getRecipe, addRecipe, updateRecipe, currentModel } from './store.js';
 import { start as startRouter, go, back, replace, paths } from './router.js';
 import { config as extractConfig } from './extract.js';
 import { installSprite, motif } from './art.js';
@@ -147,11 +147,25 @@ function mountEdit(container, id) {
         return {};
     }
     const done = () => back(paths.recipe(id));
-    replaceChildren(container, h('div', { class: 'page page-narrow' },
-        h('h1', { class: 'page-title' }, 'Edit recipe'),
-        recipeForm({ recipe, onSave: data => { updateRecipe(id, data); done(); }, onCancel: done }),
-    ));
-    return {};
+    const form = recipeForm({
+        recipe, draftKey: id, onCancel: done,
+        onSave: (data, changed) => {
+            if (!getRecipe(id)) {
+                // Deleted on another device while you were typing. Your text matters more.
+                const again = addRecipe({ ...recipe, ...data });
+                replace(paths.recipe(again.id));
+                toast('This recipe was deleted elsewhere. Your version is saved as a new one.', { duration: 7000 });
+                return;
+            }
+            if (Object.keys(changed).length > 0) updateRecipe(id, changed);
+            done();
+        },
+    });
+    replaceChildren(container, h('div', { class: 'page page-narrow' }, h('h1', { class: 'page-title' }, 'Edit recipe'), form));
+    // The cloud can be newer than the copy this form was filled from.
+    const refresh = () => { const now = getRecipe(id); if (now) form.refresh(now); };
+    const stop = [on('recipes', refresh), on('folders', refresh)];
+    return { destroy() { stop.forEach(off => off()); form.leave(); } };
 }
 
 const TITLES = { home: 'Recipe Book', add: 'Add a recipe', settings: 'Settings', shopping: 'Shopping list', week: 'Week menu', edit: 'Edit recipe' };
@@ -208,7 +222,8 @@ function showRoute(route) {
     const from = currentRoute;
     // A toast belongs to the screen where it appeared. Now, not inside the
     // transition: that runs later and would take a new toast with it.
-    dismissToast();
+    dismissToast({ onRoute: true });
+    closeDialogs();
     if (from.name === 'home' && frame && !frame.homeEl.hidden) homeScroll = window.scrollY;
     currentRoute = route;
     if (!state.user) return;
@@ -253,7 +268,13 @@ if (incoming.has('url') || incoming.has('text')) {
     history.replaceState(null, '', `${location.pathname}#/${paths.add}`);
 }
 
-initStore();
+initStore().catch(error => {
+    console.error('Starting failed', error);
+    replaceChildren(root, h('main', { class: 'login' }, h('div', { class: 'login-text' },
+        h('h1', { class: 'login-title' }, 'Recipe Book'),
+        h('p', null, 'The app could not load completely. Check your connection.'),
+        h('button', { class: 'btn btn-primary btn-big', type: 'button', onclick: () => location.reload() }, 'Try again'))));
+});
 startRouter(showRoute);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.RECIPE_DEMO) {

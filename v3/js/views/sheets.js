@@ -157,7 +157,7 @@ export function openAddToListSheet(groups, { mealIds = [] } = {}) {
         title: 'Add to shopping list', groups, verb: 'Add',
         onConfirm: entries => {
             const { added, merged } = addShoppingItems(entries);
-            if (mealIds.length) updateMeals(mealIds, { listed: true });
+            if (mealIds.length) updateMeals(mealIds, meal => ({ shopped: meal.factor }));
             const parts = [];
             if (added > 0) parts.push(`${added} added`);
             if (merged > 0) parts.push(`${merged} combined`);
@@ -176,7 +176,8 @@ export function openCookedSheet(recipe, { onDone } = {}) {
             saved = true;
             const undo = markCooked(recipe.id, note.value);
             dialog.close();
-            toast('Added to your cooking log', { action: 'Undo', onAction: undo });
+            // Cook mode closes right after this; the toast stays for the recipe below.
+            toast('Added to your cooking log', { action: 'Undo', onAction: undo, stay: true });
         },
     },
         cover(recipe, { className: 'cover-banner' }),
@@ -189,5 +190,5 @@ export function openCookedSheet(recipe, { onDone } = {}) {
             h('button', { class: 'btn btn-primary', type: 'submit', autofocus: true }, 'Add to log'),
         ),
     ), { className: 'dialog-sheet' });
-    dialog.addEventListener('close', () => onDone?.(saved));
+    dialog.addEventListener('close', () => { if (dialog.returnValue !== 'route') onDone?.(saved); });
 }

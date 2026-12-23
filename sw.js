@@ -1,4 +1,4 @@
-const CACHE = 'recipebook-v20261001a';
+const CACHE = 'recipebook-v20261223a';
 
 const STATIC = [
     '/recipebook/',
@@ -25,11 +25,11 @@ self.addEventListener('install', e => {
     );
 });
 
-// Activate: delete old caches
+// Activate: delete old caches of this version of the app, not those of version 3
 self.addEventListener('activate', e => {
     e.waitUntil(
         caches.keys()
-            .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+            .then(keys => Promise.all(keys.filter(k => k.startsWith('recipebook-') && k !== CACHE).map(k => caches.delete(k))))
             .then(() => self.clients.claim())
     );
 });

@@ -42,7 +42,7 @@ function section(title, ...children) {
 export function mountSettings(container) {
     const account = h('div');
     const folders = h('div');
-    let formTouched = false;
+    const touched = new Set(); // the fields someone changed: only those are saved
 
     // --- AI and Nook: one form, one button ---
     const apiKey = h('input', { class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'sk-ant-…' });
@@ -60,15 +60,16 @@ export function mountSettings(container) {
     const aiStatus = h('p', { class: 'form-status', role: 'status' });
 
     function fillForm() {
-        if (formTouched) return; // do not overwrite what someone is typing
-        apiKey.value = state.settings.apiKey;
-        nookUrl.value = state.settings.nookUrl;
-        nookToken.value = state.settings.nookToken;
+        // Do not overwrite what someone is typing.
+        const fill = (control, value) => { if (!touched.has(control)) control.value = value; };
+        fill(apiKey, state.settings.apiKey);
+        fill(nookUrl, state.settings.nookUrl);
+        fill(nookToken, state.settings.nookToken);
         loadModels();
     }
 
     async function loadModels() {
-        const current = currentModel();
+        const current = (touched.has(model) && model.value) || currentModel();
         const single = label => {
             replaceChildren(model, h('option', { value: current }, label));
             model.value = current;
@@ -109,17 +110,18 @@ export function mountSettings(container) {
 
     const form = h('form', {
         class: 'form',
-        oninput: () => { formTouched = true; },
+        oninput: e => { touched.add(e.target); },
         onsubmit: async e => {
             e.preventDefault();
             try {
-                await saveSettings({
-                    apiKey: apiKey.value.trim(),
-                    model: model.value || state.settings.model,
-                    nookUrl: nookUrl.value.trim().replace(/\/+$/, ''),
-                    nookToken: nookToken.value.trim(),
-                });
-                formTouched = false;
+                const patch = {};
+                if (touched.has(apiKey)) patch.apiKey = apiKey.value.trim();
+                if (touched.has(model) && model.value) patch.model = model.value;
+                if (touched.has(nookUrl)) patch.nookUrl = nookUrl.value.trim().replace(/\/+$/, '');
+                if (touched.has(nookToken)) patch.nookToken = nookToken.value.trim();
+                const sent = [...touched];
+                if (sent.length > 0) await saveSettings(patch);
+                sent.forEach(control => touched.delete(control));
                 aiStatus.textContent = '';
                 toast('Settings saved');
             } catch {
@@ -242,6 +244,11 @@ export function mountSettings(container) {
     });
 
     function downloadBackup() {
+        // Straight after opening, your own photos are still on their way.
+        if (state.recipes.some(recipe => recipe.photoStripped)) {
+            toast('Your photos are still loading. Try again in a moment, with a connection.', { tone: 'error', duration: 6000 });
+            return;
+        }
         const blob = new Blob([JSON.stringify(state.recipes, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const link = h('a', { href: url, download: `recipes-backup-${new Date().toISOString().slice(0, 10)}.json` });

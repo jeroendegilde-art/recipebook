@@ -3,7 +3,8 @@
 // The reading itself happens in extract.js (ported from v1).
 
 import { h, icon, replaceChildren, toast, confirmDialog, safeUrl, plural } from '../dom.js';
-import { state, on, addRecipe } from '../store.js';
+import { state, on, addRecipe, settingsReady } from '../store.js';
+import { getDraft } from '../viewstate.js';
 import { go, replace, paths } from '../router.js';
 import { fetchRecipeFromUrl, parseRecipeFromHtml, extractRecipeFromPhotos, processPDFBulkImport } from '../extract.js';
 import { translateError } from '../messages.js';
@@ -19,14 +20,22 @@ function currentFolderId() {
     return state.folders.some(f => f.id === listState.filter) ? listState.filter : '';
 }
 
-function save(data, message = 'Recipe added') {
+// Reading can take a while. If you moved on in the meantime, the recipe is
+// saved, but you stay where you are.
+let visit = null;
+
+function save(data, from = visit) {
     if (!data?.title || !(data.ingredients?.length || data.instructions?.length)) {
         throw new Error('No recipe found');
     }
     const recipe = addRecipe({ ...data, folderId: data.folderId || currentFolderId() });
+    if (from !== visit) {
+        toast(`“${recipe.title}” added`, { action: 'Open', onAction: () => go(paths.recipe(recipe.id)), duration: 8000 });
+        return;
+    }
     // Replace the add screen, so "back" goes to the list and not to the form.
     replace(paths.recipe(recipe.id));
-    toast(message, { action: 'Edit', onAction: () => go(paths.edit(recipe.id)) });
+    toast('Recipe added', { action: 'Edit', onAction: () => go(paths.edit(recipe.id)) });
 }
 
 /** Is this page already in the book? Compares without tracking codes and slashes. */
@@ -91,18 +100,22 @@ function linkOrText(initial) {
     const hint = h('p', { class: 'field-hint', role: 'status' });
 
     const button = busyButton('Get recipe', 'Reading the recipe…', async () => {
+        const from = visit;
         const found = readInput(input.value);
         if (found.kind === 'empty') { toast('Paste a link or a recipe first', { tone: 'error' }); input.focus(); return; }
         if (found.kind === 'link') {
             if (!found.url) { toast('This link is not complete. Copy it again from the address bar.', { tone: 'error' }); input.focus(); return; }
+            // Opening the app from a shared link: the API key may still be on its way.
+            await settingsReady();
             const known = state.recipes.find(recipe => sameSource(recipe.source, found.url));
             if (known && !(await confirmDialog({
                 title: 'You already have this one', body: `“${known.title}” comes from the same page. Add it a second time?`,
                 confirmLabel: 'Add again', cancelLabel: 'Open mine',
             }))) { replace(paths.recipe(known.id)); return; }
-            save(await fetchRecipeFromUrl(found.url));
+            save(await fetchRecipeFromUrl(found.url), from);
         } else {
-            save(await parseRecipeFromHtml(found.text, found.source));
+            await settingsReady();
+            save(await parseRecipeFromHtml(found.text, found.source), from);
         }
     });
 
@@ -139,7 +152,8 @@ function photoTab() {
     const libraryInput = picker({ multiple: true });
     const button = busyButton('Read recipe', 'Reading recipe…', async () => {
         if (photos.length === 0) { toast('Add a photo first', { tone: 'error' }); return; }
-        save(await extractRecipeFromPhotos(photos));
+        const from = visit;
+        save(await extractRecipeFromPhotos(photos), from);
     });
 
     function renderPreviews() {
@@ -165,13 +179,16 @@ function photoTab() {
     ];
 }
 
+let openForm = null; // the form to type a recipe in, while it is open
+
 function manualTab(show) {
-    return [recipeForm({
+    openForm = recipeForm({
         defaultFolderId: currentFolderId(),
         saveLabel: 'Save recipe',
         onSave: data => save(data),
         onCancel: () => show(null),
-    })];
+    });
+    return [openForm];
 }
 
 function pdfTab() {
@@ -196,8 +213,8 @@ function pdfTab() {
             const folderId = currentFolderId();
             selected().forEach(item => addRecipe({ ...item.recipe, folderId }));
             const n = selected().length;
-            toast(`${plural(n, 'recipe')} added`);
             replace(paths.home);
+            toast(`${plural(n, 'recipe')} added`);
         });
         replaceChildren(results,
             h('ul', { class: 'tick-list' }, found.map(item => {
@@ -262,8 +279,11 @@ const WAYS = [
 export function mountAdd(container, shared = null) {
     const body = h('div', { class: 'add-body' });
     let way = null;
+    const self = visit = {};
 
     function show(key) {
+        openForm?.leave();
+        openForm = null;
         way = key;
         const chosen = WAYS.find(([id]) => id === key);
         if (chosen) {
@@ -289,7 +309,8 @@ export function mountAdd(container, shared = null) {
         h('h1', { class: 'page-title' }, 'Add a recipe'),
         body,
     ));
-    show(null);
+    // Halfway typing a recipe when you left? Then that is where you want to be.
+    show(!shared && getDraft('new') ? 'manual' : null);
     // Shared from another app: you already said what you want.
     if (shared) queueMicrotask(() => body.querySelector('.btn-primary')?.click());
 
@@ -302,5 +323,12 @@ export function mountAdd(container, shared = null) {
         if (hasKey !== hadKey && way !== 'manual' && !box?.value) show(way);
         hadKey = hasKey;
     });
-    return { destroy: stop };
+    return {
+        destroy() {
+            stop();
+            openForm?.leave();
+            openForm = null;
+            if (visit === self) visit = null;
+        },
+    };
 }

@@ -17,7 +17,7 @@ Same Firebase project, same paths as v1 and v2. Three fields are new. The older 
 | Field | What |
 | --- | --- |
 | `recipes/{id}.cooked` | the days you made it, `['2026-12-23']` |
-| `settings/shopping.meals` | the week menu, `{ id: { date, recipeId, factor, listed, order } }` |
+| `settings/shopping.meals` | the week menu, `{ id: { date, recipeId, factor, shopped, order } }` |
 | `settings/shopping.aisles` | the aisle you moved a product to |
 
 Your own photo is stored in `image` as a small JPEG (at most about 180 kB).

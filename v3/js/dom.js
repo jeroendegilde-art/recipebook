@@ -89,20 +89,24 @@ export function icon(name, { filled = false } = {}) {
 // --- Toast at the bottom. One at a time, does not cover the content. ---
 
 let toastTimer = null;
+let toastStays = false;
 
-export function dismissToast() {
+/** onRoute: the screen changes. A toast that says it stays survives that once. */
+export function dismissToast({ onRoute = false } = {}) {
     const host = document.getElementById('toast');
     if (!host) return;
+    if (onRoute && toastStays) { toastStays = false; return; }
     clearTimeout(toastTimer);
     host.hidden = true;
     clear(host);
 }
 
-export function toast(message, { action, onAction, tone = 'neutral', duration = 3200 } = {}) {
+export function toast(message, { action, onAction, tone = 'neutral', duration = 3200, stay = false } = {}) {
     const host = document.getElementById('toast');
     if (!host) return;
     clearTimeout(toastTimer);
-    const dismiss = dismissToast;
+    toastStays = stay;
+    const dismiss = () => dismissToast();
     host.onclick = e => { if (!e.target.closest('.toast-action')) dismiss(); };
     replaceChildren(host,
         h('span', { class: 'toast-text' }, message),
@@ -129,6 +133,11 @@ export function openDialog(content, { className = '' } = {}) {
     dialog.addEventListener('close', () => dialog.remove());
     dialog.showModal();
     return dialog;
+}
+
+/** The screen changes: a dialog about the old one closes with it. Not a ringing timer. */
+export function closeDialogs() {
+    document.querySelectorAll('dialog[open]:not(.dialog-ring)').forEach(dialog => dialog.close('route'));
 }
 
 export function confirmDialog({ title, body, confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false }) {

@@ -18,7 +18,7 @@
   "shortcuts": [
     { "name": "Shopping list", "url": "./#/shopping" },
     { "name": "Week menu", "url": "./#/week" },
-    { "name": "Add a recipe", "url": "./#/add" }
+    { "name": "Add a recipe", "url": "./#/new" }
   ],
   "share_target": { "action": "./", "method": "GET", "params": { "title": "title", "text": "text", "url": "url" } }
 }

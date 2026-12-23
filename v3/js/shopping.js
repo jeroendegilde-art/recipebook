@@ -1,7 +1,7 @@
 // The shopping list: parsing items, merging amounts, prices and the comparison
 // between the two stores. Pure functions, no DOM. Tested in tests/.
 
-import { splitIngredient, normalize } from './quantity.js';
+import { splitIngredient, normalize, readNumber } from './quantity.js';
 
 // The app does not talk to the stores. It only builds a search link, which
 // opens the store's own site where you sign in, fill the basket and pay.
@@ -45,12 +45,12 @@ export function parseItem(text) {
 const SIMPLE_AMOUNT = /^(\d+(?:[.,]\d+)?|(?:\d+\s*)?[½⅓⅔¼¾]|(?:\d+\s+)?\d\/\d)\s*([^\d+]*)$/;
 const FRACTIONS = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 4 };
 
-function amountValue(text) {
+function amountValue(text, unit) {
     const glyph = /^(\d+)?\s*([½⅓⅔¼¾])$/.exec(text);
     if (glyph) return Number(glyph[1] || 0) + FRACTIONS[glyph[2]];
     const slash = /^(?:(\d+)\s+)?(\d)\/(\d)$/.exec(text);
     if (slash) return Number(slash[1] || 0) + Number(slash[2]) / Number(slash[3]);
-    return Number(text.replace(',', '.'));
+    return readNumber(text, unit);
 }
 
 // Units that add up with each other.
@@ -72,15 +72,15 @@ export function mergeAmounts(a, b) {
     const ma = SIMPLE_AMOUNT.exec(first);
     const mb = SIMPLE_AMOUNT.exec(second);
     if (ma && mb) {
-        const comma = /,/.test(ma[1] + mb[1]);
+        const comma = [ma, mb].some(m => m[1].includes(',') && readNumber(m[1], m[2]) < 1000);
         const write = value => {
             const text = String(Math.round(value * 100) / 100);
             return comma ? text.replace('.', ',') : text;
         };
         const ua = ma[2].trim();
         const ub = mb[2].trim();
-        const va = amountValue(ma[1]);
-        const vb = amountValue(mb[1]);
+        const va = amountValue(ma[1], ua);
+        const vb = amountValue(mb[1], ub);
         if (ua.toLowerCase() === ub.toLowerCase()) return ua ? `${write(va + vb)} ${ua}` : write(va + vb);
 
         const sa = SCALE[ua.toLowerCase()];
@@ -120,7 +120,7 @@ export function parseMeasure(text) {
     if (!match) return /\bper stuk\b/.test(line) ? { qty: 1, unit: 'st' } : null;
     const [unit, factor] = FACTOR[match[2]];
     const times = /(\d+)\s*[x×]\s*$/.exec(line.slice(0, match.index));
-    const qty = Number(match[1].replace(',', '.')) * factor * (times ? Number(times[1]) : 1);
+    const qty = readNumber(match[1], match[2]) * factor * (times ? Number(times[1]) : 1);
     return qty > 0 ? { qty, unit } : null;
 }
 
