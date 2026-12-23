@@ -178,12 +178,14 @@ export function init() {
         state.user = user;
         state.authReady = true;
 
+        // Start clean for every account: snapshots can add to what is here.
+        state.recipes = [];
+        state.folders = [];
+        state.settings = { apiKey: '', model: '', nookUrl: '', nookToken: '' };
+        state.shopping = { items: [], prices: {}, picks: {}, terms: {} };
+        state.loaded = false;
+
         if (!user) {
-            state.recipes = [];
-            state.folders = [];
-            state.settings = { apiKey: '', model: '', nookUrl: '', nookToken: '' };
-            state.shopping = { items: [], prices: {}, picks: {}, terms: {} };
-            state.loaded = false;
             emit('auth', null);
             return;
         }
@@ -203,41 +205,98 @@ export function init() {
     window.addEventListener('offline', () => setSync('offline'));
 }
 
+// Until the server has answered, a snapshot can be incomplete: empty, or only
+// the change you just made. Then it adds to what we have and takes nothing away.
+
+function mergeById(known, docs) {
+    const all = new Map(known.map(item => [item.id, item]));
+    for (const doc of docs) all.set(doc.id, { ...all.get(doc.id), ...doc });
+    return [...all.values()];
+}
+
+const isMap = value => !!value && typeof value === 'object' && !Array.isArray(value);
+
+function mergeMaps(known, fresh) {
+    const all = { ...known };
+    for (const [key, value] of Object.entries(isMap(fresh) ? fresh : {})) {
+        all[key] = isMap(value) && isMap(all[key]) ? { ...all[key], ...value } : value;
+    }
+    return all;
+}
+
+/**
+ * Wraps a snapshot handler. handle(data, partial) runs when there is something
+ * to process; partial is true until the first snapshot from the server.
+ */
+function untilAnswered(handle) {
+    let answered = false;
+    return (data, { fromCache, changed }) => {
+        const first = !fromCache && !answered;
+        if (first) answered = true;
+        // The first answer always counts, also when it equals the cached snapshot:
+        // only now do we know that what is missing from it is really gone.
+        if (!first && !changed) return;
+        const empty = !data || (Array.isArray(data) && data.length === 0);
+        if (!answered && empty) return;
+        handle(data, !answered);
+    };
+}
+
 function startListening(uid) {
     setSync(navigator.onLine ? 'connecting' : 'offline');
     const failed = error => { console.error('Sync error', error); setSync('error'); };
 
+    const onRecipes = untilAnswered((docs, partial) => {
+        const known = docs.filter(d => d && d.id);
+        state.recipes = sortRecipes((partial ? mergeById(state.recipes, known) : known).map(normalizeRecipe));
+        state.loaded = true;
+        writeCache();
+        emit('recipes');
+    });
+
+    const onFolders = untilAnswered((docs, partial) => {
+        const known = docs.filter(d => d && d.id);
+        state.folders = sortFolders((partial ? mergeById(state.folders, known) : known).map(normalizeFolder));
+        writeCache();
+        emit('folders');
+    });
+
+    const onSettings = untilAnswered((data, partial) => {
+        const value = (field, own) => (partial && !(field in data) ? state.settings[own] : asText(data?.[field]));
+        state.settings = {
+            apiKey: value('claudeApiKey', 'apiKey'),
+            model: value('model', 'model'),
+            nookUrl: value('nookUrl', 'nookUrl'),
+            nookToken: value('nookToken', 'nookToken'),
+        };
+        emit('settings');
+    });
+
+    const onShopping = untilAnswered((data, partial) => {
+        state.shopping = normalizeShopping(!partial ? data : {
+            items: mergeMaps(Object.fromEntries(state.shopping.items.map(item => [item.id, item])), data.items),
+            prices: mergeMaps(state.shopping.prices, data.prices),
+            picks: mergeMaps(state.shopping.picks, data.picks),
+            terms: mergeMaps(state.shopping.terms, data.terms),
+        });
+        shoppingChanged();
+    });
+
     unsubscribers = [
-        backend.watchCollection(['users', uid, 'recipes'], docs => {
-            state.recipes = sortRecipes(docs.filter(d => d && d.id).map(normalizeRecipe));
-            state.loaded = true;
-            writeCache();
-            setSync(navigator.onLine ? 'synced' : 'offline');
-            emit('recipes');
+        backend.watchCollection(['users', uid, 'recipes'], (docs, meta) => {
+            onRecipes(docs, meta);
+            setSync(!navigator.onLine ? 'offline' : meta.fromCache ? 'connecting' : 'synced');
         }, failed),
 
-        backend.watchCollection(['users', uid, 'folders'], docs => {
-            state.folders = sortFolders(docs.filter(d => d && d.id).map(normalizeFolder));
-            writeCache();
-            emit('folders');
-        }, failed),
+        backend.watchCollection(['users', uid, 'folders'], onFolders, failed),
 
         // v1 keeps all settings in a single document with this name.
-        backend.watchDoc(['users', uid, 'settings', 'apiKey'], data => {
-            state.settings = {
-                apiKey: asText(data?.claudeApiKey),
-                model: asText(data?.model),
-                nookUrl: asText(data?.nookUrl),
-                nookToken: asText(data?.nookToken),
-            };
-            emit('settings');
-        }, error => console.error('Loading settings failed', error)),
+        backend.watchDoc(['users', uid, 'settings', 'apiKey'], onSettings,
+            error => console.error('Loading settings failed', error)),
 
         // Next to the settings document, so it falls under the same access rules.
-        backend.watchDoc(['users', uid, 'settings', 'shopping'], data => {
-            state.shopping = normalizeShopping(data);
-            shoppingChanged();
-        }, error => console.error('Loading the shopping list failed', error)),
+        backend.watchDoc(['users', uid, 'settings', 'shopping'], onShopping,
+            error => console.error('Loading the shopping list failed', error)),
     ];
 }
 
@@ -259,10 +318,13 @@ function withoutUndefined(object) {
     return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 }
 
-async function write(path, data, options) {
+// existing: change a document that should be there. When another device deleted
+// it in the meantime, the change is dropped instead of bringing back half a document.
+async function write(path, data, { existing = false, ...options } = {}) {
     if (!state.user) throw new Error('Not signed in');
     try {
-        await backend.set(path, withoutUndefined(data), options);
+        if (existing) await backend.update(path, withoutUndefined(data));
+        else await backend.set(path, withoutUndefined(data), options);
     } catch (error) {
         console.error('Saving failed', error);
         emit('write-error', error);
@@ -299,7 +361,7 @@ export function updateRecipe(id, patch) {
     state.recipes = state.recipes.map(r => (r.id === id ? updated : r));
     writeCache();
     emit('recipes');
-    write(recipePath(id), { ...changes, id }, { merge: true }).catch(() => {});
+    write(recipePath(id), { ...changes, id }, { existing: true }).catch(() => {});
     return updated;
 }
 
@@ -350,7 +412,7 @@ export function renameFolder(id, name) {
     state.folders = state.folders.map(f => (f.id === id ? { ...f, ...changes } : f));
     writeCache();
     emit('folders');
-    write(folderPath(id), { ...changes, id }, { merge: true }).catch(() => {});
+    write(folderPath(id), { ...changes, id }, { existing: true }).catch(() => {});
 }
 
 /** Deletes the collection. The recipes in it remain, without a collection. */
@@ -372,7 +434,7 @@ export function moveFolder(id, direction) {
     writeCache();
     emit('folders');
     state.folders.forEach(folder => {
-        write(folderPath(folder.id), { id: folder.id, order: folder.order }, { merge: true }).catch(() => {});
+        write(folderPath(folder.id), { id: folder.id, order: folder.order }, { existing: true }).catch(() => {});
     });
 }
 
