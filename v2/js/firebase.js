@@ -23,6 +23,16 @@ const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
 
+// Also report when only the origin of the data moves from cache to server.
+// Without this, "the server has the same" would never reach the store.
+const LIVE = { includeMetadataChanges: true };
+
+// The order of fields says nothing, so sort them before comparing.
+const fingerprint = data => JSON.stringify(data, (key, value) => (
+    value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+        : value));
+
 export const backend = {
     /** cb receives { uid, displayName, email, photoURL } or null. */
     onAuth(cb) {
@@ -42,19 +52,30 @@ export const backend = {
         return signOut(auth);
     },
 
-    /** Watch a collection. cb receives an array of documents (plain objects). */
+    /**
+     * Watch a collection. cb receives an array of documents (plain objects) and
+     * { fromCache, changed }. `changed` is false when only the sync status moved.
+     */
     watchCollection(path, cb, onError) {
-        return onSnapshot(collection(db, ...path), snapshot => {
+        let first = true;
+        return onSnapshot(collection(db, ...path), LIVE, snapshot => {
             const docs = [];
             snapshot.forEach(d => docs.push({ ...d.data(), id: d.data().id || d.id }));
-            cb(docs);
+            const changed = first || snapshot.docChanges().length > 0;
+            first = false;
+            cb(docs, { fromCache: snapshot.metadata.fromCache, changed });
         }, onError);
     },
 
-    /** Watch a single document. cb receives the object or null. */
+    /** Watch a single document. cb receives the object or null, and { fromCache, changed } as above. */
     watchDoc(path, cb, onError) {
-        return onSnapshot(doc(db, ...path), snapshot => {
-            cb(snapshot.exists() ? snapshot.data() : null);
+        let previous;
+        return onSnapshot(doc(db, ...path), LIVE, snapshot => {
+            const data = snapshot.exists() ? snapshot.data() : null;
+            const current = fingerprint(data);
+            const changed = current !== previous;
+            previous = current;
+            cb(data, { fromCache: snapshot.metadata.fromCache, changed });
         }, onError);
     },
 
