@@ -1,10 +1,14 @@
 // Thin layer around Firebase. The rest of the app only knows `backend`.
 // Same project, same SDK version and same paths as v1, so both versions
 // work on the same recipes.
+//
+// Firestore keeps its own copy on the device (IndexedDB). A change made offline
+// is still sent after you closed and reopened the app.
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
 import {
-    getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, deleteField,
+    initializeFirestore, persistentLocalCache, persistentMultipleTabManager, waitForPendingWrites, terminate, clearIndexedDbPersistence,
+    collection, doc, setDoc, deleteDoc, onSnapshot, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 import {
     getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged,
@@ -20,7 +24,9 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
+// v3 uses the same database on this device, so both need the multiple tab manager.
+// When the browser has no IndexedDB (private window), the SDK falls back to memory.
+const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 const auth = getAuth(app);
 
 // Also report when only the origin of the data moves from cache to server.
@@ -48,8 +54,19 @@ export const backend = {
         return signInWithPopup(auth, new GoogleAuthProvider());
     },
 
-    signOut() {
-        return signOut(auth);
+    /**
+     * Sign out and remove Firestore's copy from this device: it also holds the API
+     * key. When changes still wait to be sent the copy stays, or they would be lost.
+     */
+    async signOut() {
+        const sent = await Promise.race([
+            waitForPendingWrites(db).then(() => true, () => false),
+            new Promise(resolve => setTimeout(() => resolve(false), 5000)),
+        ]);
+        await signOut(auth);
+        if (!sent) return;
+        try { await terminate(db); await clearIndexedDbPersistence(db); } catch { /* open in another tab: the copy stays */ }
+        location.reload(); // a terminated database cannot be used again
     },
 
     /**
