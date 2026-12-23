@@ -109,3 +109,9 @@ test('savoury pies are dinner, sweet ones are not', () => {
     for (const title of ['Hartige taart', 'Viskoekjes', 'Fish pie', 'Crab cakes', 'Koekenpan pizza']) assert.ok(dinner(title), title);
     for (const title of ['Carrot cake', 'Appeltaart', 'Cheesecake', 'Pumpkin pie']) assert.ok(!dinner(title), title);
 });
+
+test('egg yolks and a whole egg in one step', () => {
+    assert.deepEqual(used('Whisk the egg yolks, the whole egg and the pecorino', '4 egg yolks', '1 egg', '100 g pecorino'), ['4 egg yolks', '1 egg', '100 g pecorino']);
+    assert.deepEqual(used('Whisk the egg yolks', '4 egg yolks', '1 egg'), ['4 egg yolks']);
+    assert.deepEqual(used('Top with the flaked almonds', '50 g flaked almonds', '100 g ground almonds'), ['50 g flaked almonds']);
+});

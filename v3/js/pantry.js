@@ -367,10 +367,15 @@ export function ingredientsInStep(step, ingredients) {
         return !!head && stepRoots.has(head) && [null, food].includes(lookup([head]));
     });
 
-    // "Flaked almonds" in the step rules out the ground ones.
-    return hits.filter(line => !hits.some(other => other !== line && line.food && family(other.food || '') === family(line.food)
-        && !grouped.has(line.food)
-        && other.matched.length > line.matched.length && line.matched.every(word => other.matched.includes(word)))).map(line => line.index);
+    // "Flaked almonds" in the step rules out the ground ones. But "the egg yolks
+    // and the whole egg" names egg twice, so there both count.
+    const said = word => words.filter(w => root(w) === word).length;
+    return hits.filter(line => {
+        if (!line.food || grouped.has(line.food)) return true;
+        const closer = hits.filter(other => other !== line && family(other.food || '') === family(line.food)
+            && other.matched.length > line.matched.length && line.matched.every(word => other.matched.includes(word)));
+        return closer.length === 0 || (line.matched.length > 0 && line.matched.every(word => said(word) > closer.length));
+    }).map(line => line.index);
 }
 
 // --- Drawings for a cover ---
